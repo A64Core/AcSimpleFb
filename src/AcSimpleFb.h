@@ -26,10 +26,9 @@ class IOMobileFramebuffer : public IOService {
 class IOMobileFramebufferSimpleUserClient;
 
 class AcSimpleFb : public IOMobileFramebuffer {
-  OSDeclareDefaultStructors (AcSimpleFb)
+OSDeclareDefaultStructors (AcSimpleFb)
 
-public:
-  virtual bool     start (IOService *provider) override;
+  public : virtual bool start (IOService *provider) override;
   virtual void     stop (IOService *provider) override;
   virtual void     free () override;
   virtual IOReturn newUserClient (task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties,
@@ -40,17 +39,47 @@ public:
   void registerClient (IOMobileFramebufferSimpleUserClient *client);
   void unregisterClient (IOMobileFramebufferSimpleUserClient *client);
 
-  uint32_t logicalWidth () const { return mLogicalWidth; }
-  uint32_t logicalHeight () const { return mLogicalHeight; }
-  uint32_t physWidth () const { return mPhysWidth; }
-  uint32_t physHeight () const { return mPhysHeight; }
-  uint32_t rotation () const { return mRotation; }
-  uint64_t refreshTicks () const { return mRefreshTicks; }
-  uint32_t displayedSurfaceId () const { return mDisplayedSurfaceId; }
-  uint32_t currentSwapId () const { return mCompletedSwapId; }
-  uint32_t activeTimingId () const { return mActiveTimingId; }
-  uint32_t activeColorId () const { return mActiveColorId; }
-  void     setDigitalOutMode (uint32_t timingId, uint32_t colorId)
+  uint32_t logicalWidth () const
+  {
+    return mLogicalWidth;
+  }
+  uint32_t logicalHeight () const
+  {
+    return mLogicalHeight;
+  }
+  uint32_t physWidth () const
+  {
+    return mPhysWidth;
+  }
+  uint32_t physHeight () const
+  {
+    return mPhysHeight;
+  }
+  uint32_t rotation () const
+  {
+    return mRotation;
+  }
+  uint64_t refreshTicks () const
+  {
+    return mRefreshTicks;
+  }
+  uint32_t displayedSurfaceId () const
+  {
+    return mDisplayedSurfaceId;
+  }
+  uint32_t currentSwapId () const
+  {
+    return mCompletedSwapId;
+  }
+  uint32_t activeTimingId () const
+  {
+    return mActiveTimingId;
+  }
+  uint32_t activeColorId () const
+  {
+    return mActiveColorId;
+  }
+  void setDigitalOutMode (uint32_t timingId, uint32_t colorId)
   {
     mActiveTimingId = (timingId != 0u) ? timingId : 1u;
     mActiveColorId  = (colorId != 0u) ? colorId : 1u;
@@ -89,9 +118,9 @@ private:
     bool                prepared = false;
   };
 
-  IOLock               *mLock                 = nullptr;
-  IOLock               *mClientLock           = nullptr;
-  IOLock               *mSwapWaitLock         = nullptr;
+  IOLock                              *mLock                 = nullptr;
+  IOLock                              *mClientLock           = nullptr;
+  IOLock                              *mSwapWaitLock         = nullptr;
   IOWorkLoop                          *mWorkLoop             = nullptr;
   IOTimerEventSource                  *mVsyncTimer           = nullptr;
   IOMobileFramebufferSimpleUserClient *mClients[kMaxClients] = {};
@@ -104,21 +133,21 @@ private:
   uint32_t mLogicalHeight = 0;
   uint64_t mRefreshTicks  = 400000ULL;
 
-  IOMemoryDescriptor       *mFbDesc          = nullptr;
-  IOMemoryMap              *mFbMap           = nullptr;
-  uint8_t                  *mFbVirt          = nullptr;
-  uint64_t                  mFbBase          = 0;
-  uint64_t                  mFbSize          = 0;
-  IOBufferMemoryDescriptor *mShadowDesc      = nullptr;
-  uint8_t                  *mShadowVirt      = nullptr;
-  uint32_t                  mShadowStride    = 0;
-  uint64_t                  mShadowSize      = 0;
-  uint8_t                  *mDirtyTiles      = nullptr;
-  uint64_t                 *mTileGen         = nullptr;
-  uint32_t                  mTileCols        = 0;
-  uint32_t                  mTileRows        = 0;
-  uint32_t                  mDirtyTileCount  = 0;
-  uint64_t                  mFrameGen        = 0;
+  IOMemoryDescriptor       *mFbDesc                        = nullptr;
+  IOMemoryMap              *mFbMap                         = nullptr;
+  uint8_t                  *mFbVirt                        = nullptr;
+  uint64_t                  mFbBase                        = 0;
+  uint64_t                  mFbSize                        = 0;
+  IOBufferMemoryDescriptor *mShadowDesc                    = nullptr;
+  uint8_t                  *mShadowVirt                    = nullptr;
+  uint32_t                  mShadowStride                  = 0;
+  uint64_t                  mShadowSize                    = 0;
+  uint8_t                  *mDirtyTiles                    = nullptr;
+  uint64_t                 *mTileGen                       = nullptr;
+  uint32_t                  mTileCols                      = 0;
+  uint32_t                  mTileRows                      = 0;
+  uint32_t                  mDirtyTileCount                = 0;
+  uint64_t                  mFrameGen                      = 0;
   SwapchainSlot             mSwapchain[kMaxSwapchainSlots] = {};
   CachedSurfaceMap          mMapCache[kMaxCachedMaps]      = {};
   uint64_t                  mMapCacheClock                 = 0ULL;
@@ -150,10 +179,10 @@ private:
   void     cleanupResources ();
   void     onVsyncTick ();
   void     markLogicalTileDirty (uint32_t lx, uint32_t ly);
-  void     compositeLayerCpu (const uint8_t *srcPixels, uint32_t srcW, uint32_t srcH, uint32_t srcStride,
-                              uint32_t srcFmt, int32_t srcX, int32_t srcY, int32_t srcRectW, int32_t srcRectH,
-                              int32_t dstX, int32_t dstY, int32_t dstW, int32_t dstH, bool alphaBlend);
-  void     flushLogicalTileRotated (uint32_t tc, uint32_t tr);
+  void compositeLayerCpu (const uint8_t *srcPixels, uint32_t srcW, uint32_t srcH, uint32_t srcStride, uint32_t srcFmt,
+                          int32_t srcX, int32_t srcY, int32_t srcRectW, int32_t srcRectH, int32_t dstX, int32_t dstY,
+                          int32_t dstW, int32_t dstH, bool alphaBlend);
+  void flushLogicalTileRotated (uint32_t tc, uint32_t tr);
   uint32_t flushDirtyTilesToFb ();
   uint32_t syncIdleSwapchainSurfaces (task_t task, uint32_t activeSid, uint32_t activeFmt);
 
@@ -161,11 +190,10 @@ private:
 };
 
 class IOMobileFramebufferSimpleUserClient : public IOUserClient {
-  OSDeclareDefaultStructors (IOMobileFramebufferSimpleUserClient)
+OSDeclareDefaultStructors (IOMobileFramebufferSimpleUserClient)
 
-public:
-  virtual bool     initWithTask (task_t owningTask, void *securityToken, UInt32 type,
-                                 OSDictionary *properties) override;
+  public : virtual bool initWithTask (task_t owningTask, void *securityToken, UInt32 type,
+                                      OSDictionary *properties) override;
   virtual bool     start (IOService *provider) override;
   virtual IOReturn clientClose () override;
   virtual void     stop (IOService *provider) override;
@@ -184,28 +212,28 @@ private:
   static constexpr uint32_t kMaxNotifyTypes = 8u;
 
   struct NotifySlot {
-    mach_port_t        port      = MACH_PORT_NULL;
-    uint64_t           cb        = 0;
-    uint64_t           refcon    = 0;
-    uint32_t           tagMask   = 0;
-    bool               armed     = false;
-    OSAsyncReference64 asyncRef  = {};
+    mach_port_t        port     = MACH_PORT_NULL;
+    uint64_t           cb       = 0;
+    uint64_t           refcon   = 0;
+    uint32_t           tagMask  = 0;
+    bool               armed    = false;
+    OSAsyncReference64 asyncRef = {};
   };
 
-  AcSimpleFb        *mFb                     = nullptr;
-  task_t             mOwningTask             = nullptr;
-  IOLock            *mLock                   = nullptr;
-  IOSharedDataQueue *mSwapInfoQueue          = nullptr;
+  AcSimpleFb        *mFb                      = nullptr;
+  task_t             mOwningTask              = nullptr;
+  IOLock            *mLock                    = nullptr;
+  IOSharedDataQueue *mSwapInfoQueue           = nullptr;
   NotifySlot         mNotify[kMaxNotifyTypes] = {};
-  uint32_t           mFlags                  = 0;
-  uint32_t           mDebugFlags             = 0;
-  uint32_t           mColorRemapMode         = 0;
-  uint32_t           mCanvasWidth            = 0;
-  uint32_t           mCanvasHeight           = 0;
-  uint32_t           mLoggedSelectorsLow     = 0;
-  uint32_t           mLoggedSelectorsMid     = 0;
-  uint32_t           mLoggedSelectorsHigh    = 0;
-  uint32_t           mVsyncSentCount         = 0;
+  uint32_t           mFlags                   = 0;
+  uint32_t           mDebugFlags              = 0;
+  uint32_t           mColorRemapMode          = 0;
+  uint32_t           mCanvasWidth             = 0;
+  uint32_t           mCanvasHeight            = 0;
+  uint32_t           mLoggedSelectorsLow      = 0;
+  uint32_t           mLoggedSelectorsMid      = 0;
+  uint32_t           mLoggedSelectorsHigh     = 0;
+  uint32_t           mVsyncSentCount          = 0;
 
   void logSelectorOnce (uint32_t selector, const IOExternalMethodArguments *args);
 };
