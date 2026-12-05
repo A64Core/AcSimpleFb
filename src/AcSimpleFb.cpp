@@ -66,6 +66,33 @@ static constexpr uint32_t kNotifySwapVbl    = 5u;
 static constexpr uint32_t kSwapInfoQueueCap    = 0x1040u;
 static constexpr uint32_t kNotifyInfoNameCount = 27u;
 
+static void
+CleanAndInvalidateCpuCacheRange (const void *va, size_t len)
+{
+  if ((va == nullptr) || (len == 0u)) {
+    return;
+  }
+  uintptr_t start = reinterpret_cast<uintptr_t> (va) & ~static_cast<uintptr_t> (63u);
+  uintptr_t end   = (reinterpret_cast<uintptr_t> (va) + len + 63u) & ~static_cast<uintptr_t> (63u);
+  for (uintptr_t cur = start; cur < end; cur += 64u) {
+    __asm__ volatile ("dc civac, %0" ::"r"(cur) : "memory");
+  }
+  __asm__ volatile ("dsb sy" ::: "memory");
+}
+
+static void
+CleanCpuCacheLinesNoBarrier (const void *va, size_t len)
+{
+  if ((va == nullptr) || (len == 0u)) {
+    return;
+  }
+  uintptr_t start = reinterpret_cast<uintptr_t> (va) & ~static_cast<uintptr_t> (63u);
+  uintptr_t end   = (reinterpret_cast<uintptr_t> (va) + len + 63u) & ~static_cast<uintptr_t> (63u);
+  for (uintptr_t cur = start; cur < end; cur += 64u) {
+    __asm__ volatile ("dc cvac, %0" ::"r"(cur) : "memory");
+  }
+}
+
 static const char *const kNotifyInfoNames[kNotifyInfoNameCount] = {
   "Layer_0_CRC",       "Layer_1_CRC",          "Layer_2_CRC",
   "Blend_CRC",         "ColorManager_CRC",     "Dither_CRC",
@@ -1070,6 +1097,27 @@ AcSimpleFb::compositeLayerCpu (const uint8_t *srcPixels, uint32_t srcW, uint32_t
   const uint32_t shadowPitch4 = mShadowStride >> 2;
   uint32_t      *dst32        = reinterpret_cast<uint32_t *> (mShadowVirt);
 
+  // Ensure CPU D-cache sees fresh DRAM written by non-coherent GPU DMA while preserving any
+  // CPU-drawn dirty lines (such as software cursor overlays) via clean-and-invalidate.
+  int32_t syMin = sameScale ? (srcY + (y0 - dstY)) : (srcY + (int32_t)(((int64_t)(y0 - dstY) * srcRectH) / dstH));
+  int32_t syMax =
+    sameScale ? (srcY + (y1 - 1 - dstY)) : (srcY + (int32_t)(((int64_t)(y1 - 1 - dstY) * srcRectH) / dstH));
+  if (syMin > syMax) {
+    int32_t tmp = syMin;
+    syMin       = syMax;
+    syMax       = tmp;
+  }
+  if (syMin < 0) {
+    syMin = 0;
+  }
+  if (syMax >= (int32_t)srcH) {
+    syMax = (int32_t)srcH - 1;
+  }
+  if (syMin <= syMax) {
+    size_t invBytes = (size_t)(uint32_t)(syMax - syMin + 1) * (size_t)srcStride;
+    CleanAndInvalidateCpuCacheRange (srcPixels + (uint64_t)(uint32_t)syMin * srcStride, invBytes);
+  }
+
   // Fast path: 1:1 opaque BGRA sequential diff into linear (unrotated) cached shadow buffer.
   // Works identically for all display rotations (0/90/180/270) because rotation happens
   // exclusively on dirty 16x16 tiles during flushDirtyTilesToFb().
@@ -1460,10 +1508,13 @@ AcSimpleFb::syncIdleSwapchainSurfaces (task_t task, uint32_t activeSid, uint32_t
             size_t bytes = (size_t)(lx1 - lx0) * 4u;
             size_t xOff  = (size_t)lx0 * 4u;
             for (uint32_t ly = ly0; ly < ly1; ly++) {
-              memcpy (dstVa + (uint64_t)ly * dbpr + xOff, mShadowVirt + (uint64_t)ly * mShadowStride + xOff, bytes);
+              uint8_t *dstRow = dstVa + (uint64_t)ly * dbpr + xOff;
+              memcpy (dstRow, mShadowVirt + (uint64_t)ly * mShadowStride + xOff, bytes);
+              CleanCpuCacheLinesNoBarrier (dstRow, bytes);
             }
           }
         }
+        __asm__ volatile ("dsb sy" ::: "memory");
         slot.syncedGen = mFrameGen;
       }
     } else {
