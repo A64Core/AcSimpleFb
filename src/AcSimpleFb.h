@@ -155,6 +155,11 @@ private:
   uint32_t                  mLastSingleLockSeed            = 0u;
   uint32_t                  mLastSingleUnlockSeed          = 0u;
   int32_t                   mLastSingleRects[8]            = {};
+  uint32_t                  mBaseSurfaceId                 = 0u;
+  int32_t                   mBaseSrcRect[4]                = {};
+  int32_t                   mBaseDstRect[4]                = {};
+  bool                      mPrevOverlayValid              = false;
+  int32_t                   mPrevOverlayRect[4]            = {};
   bool                      mForceFullFlush                = true;
   bool                      mConsoleAcquired               = false;
 

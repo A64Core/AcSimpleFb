@@ -1550,11 +1550,62 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
 
   bool     drewAnyLayer      = false;
   bool     primaryFullScreen = false;
-  uint32_t primarySid        = mDisplayedSurfaceId;
+  uint32_t primarySid        = (mBaseSurfaceId != 0u) ? mBaseSurfaceId : mDisplayedSurfaceId;
   uint32_t primaryFmt        = 0u;
+  bool     newOverlayValid   = false;
+  int32_t  newOverlayRect[4] = {};
 
   if (activeLayerCount > 0u) {
     mFrameGen++;
+  }
+
+  // Restore previous overlay/cursor bounding box from the clean desktop base surface before
+  // compositing an overlay-only (partial) swap so moving or hiding a cursor leaves zero trails.
+  if (!baseCoversScreen && mPrevOverlayValid && (mBaseSurfaceId != 0u)) {
+    int32_t rx0 = mPrevOverlayRect[0];
+    int32_t ry0 = mPrevOverlayRect[1];
+    int32_t rx1 = mPrevOverlayRect[2];
+    int32_t ry1 = mPrevOverlayRect[3];
+    if ((rx1 > rx0) && (ry1 > ry0)) {
+      IOSurface *baseSurf = surfRoot->lookupSurface (mBaseSurfaceId, task);
+      if (baseSurf != nullptr) {
+        uint32_t            bw   = baseSurf->getWidth ();
+        uint32_t            bh   = baseSurf->getHeight ();
+        uint32_t            bbpr = baseSurf->getBytesPerRow ();
+        uint32_t            bfmt = baseSurf->getPixelFormat ();
+        IOMemoryDescriptor *bmd  = baseSurf->getMemoryDescriptor ();
+        if ((bmd != nullptr) && (bw > 0u) && (bh > 0u)) {
+          const uint8_t *baseVa = acquireCachedSurfaceVa (task, mBaseSurfaceId, bmd);
+          if (baseVa != nullptr) {
+            int32_t bdw = (mBaseDstRect[2] > 0) ? mBaseDstRect[2] : (int32_t)mLogicalWidth;
+            int32_t bdh = (mBaseDstRect[3] > 0) ? mBaseDstRect[3] : (int32_t)mLogicalHeight;
+            int32_t bdx = (mBaseDstRect[2] > 0) ? mBaseDstRect[0] : 0;
+            int32_t bdy = (mBaseDstRect[3] > 0) ? mBaseDstRect[1] : 0;
+            int32_t bsw = (mBaseSrcRect[2] > 0) ? mBaseSrcRect[2] : (int32_t)bw;
+            int32_t bsh = (mBaseSrcRect[3] > 0) ? mBaseSrcRect[3] : (int32_t)bh;
+            int32_t bsx = (mBaseSrcRect[2] > 0) ? mBaseSrcRect[0] : 0;
+            int32_t bsy = (mBaseSrcRect[3] > 0) ? mBaseSrcRect[1] : 0;
+
+            int32_t rw  = rx1 - rx0;
+            int32_t rh  = ry1 - ry0;
+            int32_t rsx = bsx + (int32_t)(((int64_t)(rx0 - bdx) * bsw) / bdw);
+            int32_t rsy = bsy + (int32_t)(((int64_t)(ry0 - bdy) * bsh) / bdh);
+            int32_t rsw = (int32_t)(((int64_t)rw * bsw) / bdw);
+            int32_t rsh = (int32_t)(((int64_t)rh * bsh) / bdh);
+            if (rsw < 1) {
+              rsw = 1;
+            }
+            if (rsh < 1) {
+              rsh = 1;
+            }
+            compositeLayerCpu (baseVa, bw, bh, bbpr, bfmt, rsx, rsy, rsw, rsh, rx0, ry0, rw, rh, false);
+            drewAnyLayer = true;
+          }
+        }
+        baseSurf->release ();
+      }
+    }
+    mPrevOverlayValid = false;
   }
 
   for (uint32_t layer = 0; layer < 4u; layer++) {
@@ -1605,11 +1656,12 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
     }
 
     bool skipUnchangedSingle =
-      (activeLayerCount == 1u) && baseCoversScreen && !mForceFullFlush && (sid == mLastSingleSid) && (lockSeed != 0u) &&
-      (unlockSeed != 0u) && (lockSeed == unlockSeed) && (lockSeed == mLastSingleLockSeed) &&
-      (unlockSeed == mLastSingleUnlockSeed) && (sx == mLastSingleRects[0]) && (sy == mLastSingleRects[1]) &&
-      (srw == mLastSingleRects[2]) && (srh == mLastSingleRects[3]) && (dx == mLastSingleRects[4]) &&
-      (dy == mLastSingleRects[5]) && (dw == mLastSingleRects[6]) && (dh == mLastSingleRects[7]);
+      (activeLayerCount == 1u) && baseCoversScreen && !mForceFullFlush && !mPrevOverlayValid &&
+      (sid == mLastSingleSid) && (lockSeed != 0u) && (unlockSeed != 0u) && (lockSeed == unlockSeed) &&
+      (lockSeed == mLastSingleLockSeed) && (unlockSeed == mLastSingleUnlockSeed) && (sx == mLastSingleRects[0]) &&
+      (sy == mLastSingleRects[1]) && (srw == mLastSingleRects[2]) && (srh == mLastSingleRects[3]) &&
+      (dx == mLastSingleRects[4]) && (dy == mLastSingleRects[5]) && (dw == mLastSingleRects[6]) &&
+      (dh == mLastSingleRects[7]);
 
     if (skipUnchangedSingle) {
       drewAnyLayer = true;
@@ -1618,16 +1670,26 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
     } else if ((md != nullptr) && (sw > 0u) && (sh > 0u)) {
       const uint8_t *srcVa = acquireCachedSurfaceVa (task, sid, md);
       if (srcVa != nullptr) {
-        bool alphaBlend = drewAnyLayer || !baseCoversScreen;
+        bool isOverlay  = !baseCoversScreen || (layer != firstLayerIdx);
+        bool alphaBlend = isOverlay;
         compositeLayerCpu (srcVa, sw, sh, sbpr, sfmt, sx, sy, srw, srh, dx, dy, dw, dh, alphaBlend);
         drewAnyLayer = true;
-        if (layer == firstLayerIdx) {
-          primarySid  = sid;
-          primaryFmt  = sfmt;
-          bool isBgra = (sfmt != 0x52474241u) && (sfmt != 0x41424752u);
+        if (!isOverlay) {
+          primarySid      = sid;
+          primaryFmt      = sfmt;
+          mBaseSurfaceId  = sid;
+          mBaseSrcRect[0] = sx;
+          mBaseSrcRect[1] = sy;
+          mBaseSrcRect[2] = srw;
+          mBaseSrcRect[3] = srh;
+          mBaseDstRect[0] = dx;
+          mBaseDstRect[1] = dy;
+          mBaseDstRect[2] = dw;
+          mBaseDstRect[3] = dh;
+          bool isBgra     = (sfmt != 0x52474241u) && (sfmt != 0x41424752u);
           primaryFullScreen =
             isBgra && (sw == mLogicalWidth) && (sh == mLogicalHeight) && (sbpr >= (mLogicalWidth * 4u));
-          if ((activeLayerCount == 1u) && baseCoversScreen) {
+          if (activeLayerCount == 1u) {
             mLastSingleSid        = sid;
             mLastSingleLockSeed   = lockSeed;
             mLastSingleUnlockSeed = unlockSeed;
@@ -1642,6 +1704,45 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
           } else {
             mLastSingleSid = 0u;
           }
+        } else {
+          int32_t ox0 = (dw > 0) ? dx : 0;
+          int32_t oy0 = (dh > 0) ? dy : 0;
+          int32_t ox1 = (dw > 0) ? (dx + dw) : (int32_t)mLogicalWidth;
+          int32_t oy1 = (dh > 0) ? (dy + dh) : (int32_t)mLogicalHeight;
+          if (ox0 < 0) {
+            ox0 = 0;
+          }
+          if (oy0 < 0) {
+            oy0 = 0;
+          }
+          if (ox1 > (int32_t)mLogicalWidth) {
+            ox1 = (int32_t)mLogicalWidth;
+          }
+          if (oy1 > (int32_t)mLogicalHeight) {
+            oy1 = (int32_t)mLogicalHeight;
+          }
+          if ((ox1 > ox0) && (oy1 > oy0)) {
+            if (!newOverlayValid) {
+              newOverlayRect[0] = ox0;
+              newOverlayRect[1] = oy0;
+              newOverlayRect[2] = ox1;
+              newOverlayRect[3] = oy1;
+              newOverlayValid   = true;
+            } else {
+              if (ox0 < newOverlayRect[0]) {
+                newOverlayRect[0] = ox0;
+              }
+              if (oy0 < newOverlayRect[1]) {
+                newOverlayRect[1] = oy0;
+              }
+              if (ox1 > newOverlayRect[2]) {
+                newOverlayRect[2] = ox1;
+              }
+              if (oy1 > newOverlayRect[3]) {
+                newOverlayRect[3] = oy1;
+              }
+            }
+          }
         }
       }
     }
@@ -1653,6 +1754,10 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
   uint32_t flushedTiles  = 0u;
   uint32_t syncedTiles   = 0u;
   if (drewAnyLayer) {
+    mPrevOverlayValid = newOverlayValid;
+    if (newOverlayValid) {
+      memcpy (mPrevOverlayRect, newOverlayRect, sizeof (newOverlayRect));
+    }
     if (!mConsoleAcquired) {
       mConsoleAcquired = true;
       acquireScreen    = true;
@@ -1661,7 +1766,7 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
     if ((activeLayerCount == 1u) && baseCoversScreen && primaryFullScreen) {
       syncedTiles = syncIdleSwapchainSurfaces (task, primarySid, primaryFmt);
     }
-    mDisplayedSurfaceId = primarySid;
+    mDisplayedSurfaceId = (mBaseSurfaceId != 0u) ? mBaseSurfaceId : primarySid;
   }
   IOLockUnlock (mLock);
 
