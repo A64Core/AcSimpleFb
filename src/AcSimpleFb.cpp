@@ -1548,14 +1548,24 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
                          ((dstRects[firstLayerIdx][0] + dstRects[firstLayerIdx][2]) >= (int32_t)mLogicalWidth) &&
                          ((dstRects[firstLayerIdx][1] + dstRects[firstLayerIdx][3]) >= (int32_t)mLogicalHeight)));
 
+  bool overlayExplicitlyCleared = mOverlayValid && (((layerMask >> mOverlayLayerIdx) & 1u) != 0u) &&
+                                  ((surfaceIds[mOverlayLayerIdx] == 0u) || (dstRects[mOverlayLayerIdx][2] <= 0) ||
+                                   (dstRects[mOverlayLayerIdx][3] <= 0));
+  bool overlayReplacedByBase    = mOverlayValid && baseCoversScreen && (mOverlayLayerIdx == firstLayerIdx);
+  if (overlayExplicitlyCleared || overlayReplacedByBase) {
+    mOverlayValid     = false;
+    mOverlaySurfaceId = 0u;
+  }
+
   bool     drewAnyLayer      = false;
+  bool     baseLayerDrawn    = false;
   bool     primaryFullScreen = false;
   uint32_t primarySid        = (mBaseSurfaceId != 0u) ? mBaseSurfaceId : mDisplayedSurfaceId;
   uint32_t primaryFmt        = 0u;
   bool     newOverlayValid   = false;
   int32_t  newOverlayRect[4] = {};
 
-  if (activeLayerCount > 0u) {
+  if ((activeLayerCount > 0u) || (overlayExplicitlyCleared && mPrevOverlayValid)) {
     mFrameGen++;
   }
 
@@ -1656,7 +1666,7 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
     }
 
     bool skipUnchangedSingle =
-      (activeLayerCount == 1u) && baseCoversScreen && !mForceFullFlush && !mPrevOverlayValid &&
+      (activeLayerCount == 1u) && baseCoversScreen && !mForceFullFlush && !mPrevOverlayValid && !mOverlayValid &&
       (sid == mLastSingleSid) && (lockSeed != 0u) && (unlockSeed != 0u) && (lockSeed == unlockSeed) &&
       (lockSeed == mLastSingleLockSeed) && (unlockSeed == mLastSingleUnlockSeed) && (sx == mLastSingleRects[0]) &&
       (sy == mLastSingleRects[1]) && (srw == mLastSingleRects[2]) && (srh == mLastSingleRects[3]) &&
@@ -1675,6 +1685,7 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
         compositeLayerCpu (srcVa, sw, sh, sbpr, sfmt, sx, sy, srw, srh, dx, dy, dw, dh, alphaBlend);
         drewAnyLayer = true;
         if (!isOverlay) {
+          baseLayerDrawn  = true;
           primarySid      = sid;
           primaryFmt      = sfmt;
           mBaseSurfaceId  = sid;
@@ -1705,6 +1716,18 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
             mLastSingleSid = 0u;
           }
         } else {
+          mOverlayValid      = true;
+          mOverlayLayerIdx   = layer;
+          mOverlaySurfaceId  = sid;
+          mOverlaySrcRect[0] = sx;
+          mOverlaySrcRect[1] = sy;
+          mOverlaySrcRect[2] = srw;
+          mOverlaySrcRect[3] = srh;
+          mOverlayDstRect[0] = dx;
+          mOverlayDstRect[1] = dy;
+          mOverlayDstRect[2] = dw;
+          mOverlayDstRect[3] = dh;
+
           int32_t ox0 = (dw > 0) ? dx : 0;
           int32_t oy0 = (dh > 0) ? dy : 0;
           int32_t ox1 = (dw > 0) ? (dx + dw) : (int32_t)mLogicalWidth;
@@ -1754,6 +1777,61 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
   uint32_t flushedTiles  = 0u;
   uint32_t syncedTiles   = 0u;
   if (drewAnyLayer) {
+    // Sync clean desktop plane into idle swapchain surfaces BEFORE re-compositing any persistent
+    // cursor overlay so the cursor is never baked into swapchain backing stores.
+    if (baseLayerDrawn && !newOverlayValid && primaryFullScreen) {
+      syncedTiles = syncIdleSwapchainSurfaces (task, primarySid, primaryFmt);
+    }
+
+    // Re-composite the persistent overlay/cursor plane when a base-only swap updates the desktop
+    // without touching the overlay layer, keeping a stationary cursor visible across redraws.
+    if (baseLayerDrawn && !newOverlayValid && mOverlayValid && (mOverlaySurfaceId != 0u)) {
+      IOSurface *ovSurf = surfRoot->lookupSurface (mOverlaySurfaceId, task);
+      if (ovSurf != nullptr) {
+        uint32_t            ow   = ovSurf->getWidth ();
+        uint32_t            oh   = ovSurf->getHeight ();
+        uint32_t            obpr = ovSurf->getBytesPerRow ();
+        uint32_t            ofmt = ovSurf->getPixelFormat ();
+        IOMemoryDescriptor *omd  = ovSurf->getMemoryDescriptor ();
+        if ((omd != nullptr) && (ow > 0u) && (oh > 0u)) {
+          const uint8_t *ovVa = acquireCachedSurfaceVa (task, mOverlaySurfaceId, omd);
+          if (ovVa != nullptr) {
+            compositeLayerCpu (ovVa, ow, oh, obpr, ofmt, mOverlaySrcRect[0], mOverlaySrcRect[1], mOverlaySrcRect[2],
+                               mOverlaySrcRect[3], mOverlayDstRect[0], mOverlayDstRect[1], mOverlayDstRect[2],
+                               mOverlayDstRect[3], true);
+            int32_t ox0 = (mOverlayDstRect[2] > 0) ? mOverlayDstRect[0] : 0;
+            int32_t oy0 = (mOverlayDstRect[3] > 0) ? mOverlayDstRect[1] : 0;
+            int32_t ox1 = (mOverlayDstRect[2] > 0) ? (mOverlayDstRect[0] + mOverlayDstRect[2]) : (int32_t)mLogicalWidth;
+            int32_t oy1 =
+              (mOverlayDstRect[3] > 0) ? (mOverlayDstRect[1] + mOverlayDstRect[3]) : (int32_t)mLogicalHeight;
+            if (ox0 < 0) {
+              ox0 = 0;
+            }
+            if (oy0 < 0) {
+              oy0 = 0;
+            }
+            if (ox1 > (int32_t)mLogicalWidth) {
+              ox1 = (int32_t)mLogicalWidth;
+            }
+            if (oy1 > (int32_t)mLogicalHeight) {
+              oy1 = (int32_t)mLogicalHeight;
+            }
+            if ((ox1 > ox0) && (oy1 > oy0)) {
+              newOverlayRect[0] = ox0;
+              newOverlayRect[1] = oy0;
+              newOverlayRect[2] = ox1;
+              newOverlayRect[3] = oy1;
+              newOverlayValid   = true;
+            }
+          }
+        }
+        ovSurf->release ();
+      } else {
+        mOverlayValid     = false;
+        mOverlaySurfaceId = 0u;
+      }
+    }
+
     mPrevOverlayValid = newOverlayValid;
     if (newOverlayValid) {
       memcpy (mPrevOverlayRect, newOverlayRect, sizeof (newOverlayRect));
@@ -1762,10 +1840,7 @@ AcSimpleFb::submitSwap (task_t task, const uint8_t *swapRec, uint32_t swapRecSiz
       mConsoleAcquired = true;
       acquireScreen    = true;
     }
-    flushedTiles = flushDirtyTilesToFb ();
-    if ((activeLayerCount == 1u) && baseCoversScreen && primaryFullScreen) {
-      syncedTiles = syncIdleSwapchainSurfaces (task, primarySid, primaryFmt);
-    }
+    flushedTiles        = flushDirtyTilesToFb ();
     mDisplayedSurfaceId = (mBaseSurfaceId != 0u) ? mBaseSurfaceId : primarySid;
   }
   IOLockUnlock (mLock);

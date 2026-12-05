@@ -160,6 +160,11 @@ private:
   int32_t                   mBaseDstRect[4]                = {};
   bool                      mPrevOverlayValid              = false;
   int32_t                   mPrevOverlayRect[4]            = {};
+  bool                      mOverlayValid                  = false;
+  uint32_t                  mOverlayLayerIdx               = 0u;
+  uint32_t                  mOverlaySurfaceId              = 0u;
+  int32_t                   mOverlaySrcRect[4]             = {};
+  int32_t                   mOverlayDstRect[4]             = {};
   bool                      mForceFullFlush                = true;
   bool                      mConsoleAcquired               = false;
 
